@@ -7,10 +7,9 @@ import tabulate
 from geopy.geocoders import Nominatim
 from geopy.location import Location
 from lxml import html
-from pyshorteners import Shortener
 from timezonefinder import TimezoneFinder
 
-from config import BITLY_TOKEN, MAPQUEST_API_KEY
+from config import TOMTOM_API_KEY
 
 
 ISSPass = namedtuple(
@@ -104,32 +103,47 @@ def whereis(query: str) -> Tuple[Optional[float], Optional[float], Optional[str]
     lat = round(location.latitude, 6)
     lon = round(location.longitude, 6)
 
-    # get bounding box from raw dict
+    # get bounding box from raw dict to calculate appropriate zoom level
     bounding = location.raw['boundingbox']
 
-    # get difference btw center and bounding box, and stretch (more if close, less if far)
-    dlat = (lat - float(bounding[0]))
-    stretch = 10 / dlat ** 0.3
-    dlat = (lat - float(bounding[0])) * stretch
-    dlon = (lon - float(bounding[2])) * stretch
+    # calculate the size of the bounding box to determine zoom level
+    # smaller bounding box = higher zoom (more zoomed in)
+    # larger bounding box = lower zoom (more zoomed out)
+    dlat = abs(lat - float(bounding[0]))
+    dlon = abs(lon - float(bounding[2]))
 
-    # new bounding box
-    bound = [lat - dlat, lat + dlat, lon - dlon, lon + dlon]
+    # use the larger of the two deltas to ensure the entire area fits
+    delta = max(dlat, dlon)
 
-    # now the URL!
+    # map delta to zoom level (1-10 range)
+    # empirically determined: smaller delta needs higher zoom
+    if delta < 0.01:
+        zoom = 10
+    elif delta < 0.05:
+        zoom = 9
+    elif delta < 0.1:
+        zoom = 8
+    elif delta < 0.5:
+        zoom = 7
+    elif delta < 1:
+        zoom = 6
+    elif delta < 2:
+        zoom = 5
+    elif delta < 5:
+        zoom = 4
+    elif delta < 10:
+        zoom = 3
+    elif delta < 20:
+        zoom = 2
+    else:
+        zoom = 1
+
+    # TomTom API URL
     url_template = (
-        'https://www.mapquestapi.com/staticmap/v5/map?'
-        'locations={},{}&boundingbox={},{},{},{}&type=dark&size=800,600@2x&key={}'
+        'https://api.tomtom.com/map/1/staticimage?'
+        'layer=basic&style=night&format=png&'
+        'key={}&zoom={}&center={},{}&width=1036&height=1036&language=NGT'
     )
-    url = url_template.format(
-        lat, lon,
-        bound[0], bound[2], bound[1], bound[3],
-        MAPQUEST_API_KEY
-    )
+    url = url_template.format(TOMTOM_API_KEY, zoom, lon, lat)
 
-    # return url
-    # bit.ly shortner
-    shortener = Shortener(api_key=BITLY_TOKEN)
-    short_url = shortener.bitly.short(url)  # type: str
-
-    return lat, lon, short_url
+    return lat, lon, url
